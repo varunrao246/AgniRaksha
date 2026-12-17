@@ -8,16 +8,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-DATA_DIR = Path(os.environ.get('AGNI_DATA_DIR') or Path(__file__).resolve().parent / 'data')
-FILES = {'tiles': ('belagavi_offline_map.mbtiles',), 'graph': ('belagavi_roads.graphml',),
-         'water': ('agni_raksha_water.sqlite', 'agni_raksha_water_lite.sqlite'),
-         'stations': ('fire_stations.csv', 'fire_stations(1).csv', 'fire_stations (1).csv')}
-SURFACE_TYPES = ('lake_or_pond', 'reservoir', 'tank', 'stream', 'canal', 'river', 'pond', 'water_body', 'lake',
-                 'pond_or_tank', 'storage_tank', 'farm_pond', 'water_tower', 'check_dam', 'water_works')
-WKT = {'geometry', 'access_geometry', 'extraction_geometry'}  # never loaded; attribute queries only
-ANSWERS = {'water': ('yes', 'no', 'unknown'), 'access': ('yes', 'no', 'unknown'),
-           'approach': ('none', 'narrow', 'blocked', 'unknown'), 'permission': ('yes', 'no', 'unknown')}
-WATER_STATUSES = ('FULL', 'LOW', 'DRY')
+DATA_DIR=Path(os.environ.get('AGNI_DATA_DIR') or Path(__file__).resolve().parent/'data')
+FILES={'tiles':('belagavi_offline_map.mbtiles',),'graph':('belagavi_road.graphml',),
+    'water':('agni_raksha_water.sqlite','agni_raksha_water_lite.sqlite'),
+    'stations':('fire_stations.csv','fire_stations(1).csv','fire_stations(1).csv')}
+SURFACE_TYPES=('lake_or_pond','reservoir','tank','stream','canal','river','pond','water_body','lake',
+    'pond_or_tank','storage_tank','farm_pond','water_tower','check_dam','water_works')
+WKT={'geometry','access_geometry','extraction_geometry'}
+ANSWERS={'water':('yes','no','unknown'), 'access':('yes','no','unknown'),
+    'approach':('none','narrow','blocked','unknown'),'permission':('yes','no','unknown')}
+WATER_STATUSES=('FULL','LOW','DRY')
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS registered_sources (source_id TEXT PRIMARY KEY, source_name TEXT NOT NULL,
   source_type TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, locality TEXT, created_at TEXT NOT NULL,
