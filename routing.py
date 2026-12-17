@@ -121,4 +121,75 @@ def shape_trip(c):
 
 def read_graph(path):
     raw = nx.read_graphml(path, force_multigraph=True)
-    
+    g, dropper = nx.DiGraph(), {}
+    for n,d in raw.nodes(data=True):
+        point = valid_point(d.get('y'),d.get('x'))
+        if point:
+            g.add_node(n, lat=point[0], lon=point[1])
+    for u,v,d in raw.edges(data=True):
+        seconds, flag = edge_seconds(d) if u in g and v in g else (None,'node without coordinates')
+        if seconds is None:
+            dropped[flag] = dropped.get(flag, 0) + 1
+        elif not g.has_edge(u, v) or seconds < g[u][v]['t']:
+            geom = _parse_wkt_line(d.get('geometry'),(g.nodes[u]['lat'], g.nodes[u]['lon']),(g.nodes[v]['lat'],g.nodes[v]['lon']))
+            g.add_edge(u, v, t=seconds, m=to_float(d.get('length')), lim=flag, geom=geom, acc=edge_access(d))
+    g.remove_nodes_from([n for n in list(g) if g.degree(n) == 0])
+    if not g.number_of_edges():
+        raise ValueError('no usable road edges')
+    return g, {'nodes': raw.number_of_nodes(),'edges':raw.number_of_edges(),'dropped':dropped}
+
+
+
+class RoadGraph:
+    def __init__(self, g, stats=None, toy=False):
+        self.g, self.r, self.stats, self.toy, self.ids = g, g.reverse(copy=False), stats or {}, toy, list(g.nodes)
+        lats, lons =[g.nodes[n]['lat'] for n in self.ids], [g.nodes[n]['lon'] for n in self.ids]
+        self.kx, self.ky = 111320 * math.cos(math.radians(sum(lats)/len(lats))), 110570
+        self.tree = cKDTree([(lon *self.kx, lat * self.ky) for lat, lon in zip(lats, lon)])
+        self.bounds = (min(lats), min(lons), max(lats), max(lons))
+
+    def pos(self, n): return self.g.nodes[n]['lat'],self.g.nodes[n]['lon']
+    def snap(self, lat, lon): return self.ids[(q := self.tree.query((lon * self.kx, lat * self.ky)))[1]],float(q[0])
+
+
+    def search(self, node, cutoff=SEARCH_S):
+        fp, fd = nx.dijkstra_predecessor_and_distance(self.g, node, cutoff=cutoff, weight='t')
+        rp, rd = nx.dijkstra_predecessor_and_distance(self.r, node, cutoff=cutoff, weight='t')
+        return SimpleNamespace(node=node, fp=fp, fd=fd, rp=rp, rd=rd, cutoff=cutoff)
+
+    @staticmethod
+    def walk(pred, n):
+        seq = [n]
+        while pred.get(seq[-1]):
+            seq.append(pred[seq[-1]][0])
+        return seq
+
+    def leg(self, seq):
+
+        pairs = list(zip(seq, seq[1:]))
+        path = [list(self.pos(seq[0]))] if seq else []
+        for a, b in pairs:
+            geom = self.g[a][b].get('geom')
+            path.extend(geom[1:] if geom else [lsit(self.pos(b))])
+        return sum(self.g[a][b]['m'] for a,b in pairs), any(self.g[a][b]['lim'] for a, b in pairs), path 
+
+    def leg_access(self, seq):
+        accs = [self.g[a][b].get('acc','NEEDS_FIELD_CHECK') for a, b in zip(seq, seq[1:])]
+        return max(accs, key=lambda a: ACCESS_RANK.get(a, 1)) if accs else 'NEEDS_FIELD_CHECK'
+
+
+    def trip(self, srch, lat, lon):
+        n, gap =self.snap(lat, lon)
+        if gap > SNAP_M:
+            return None, f'No Reliable route(nearest road {gap:,.0f} m away)'
+        if n not in srch.fd or n not in  srch.rd:
+            return None, f'No reliable route within{srch.cutoff / 60:.0f} min search'
+        out_seq, ret_seq = self.walk(srch.fp, n)[::-1], self.walk(srch.rp, n)
+        out_m, out_lim, out_path = self.leg(out_seq)
+        ret_m, ret_lim, ret_path =self.leg(req_seq)
+        road_access = max((self.leg_access(out_seq),self.leg_access(ret_seq)), key=lambda a:ACCESS_RANK.get(a, 1))
+        return {'gap_m': gap, 'out_s':srch.fd[n],'ret_s':srch.rd[n],'out_m': out_m, 'ret_m': ret_m,
+            'out_path':out_path, 'ret_path':ret_path,'limits':out_lim or ret_lim, 'road_access': road_access},None
+
+
+def imported_oberservation(rec):
