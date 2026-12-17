@@ -110,32 +110,32 @@ def title_row(title, subtitle, status=None, ws=None):
                 _lbl(txt, 'text-xs font-semibold').style(f'color: {col}')
 
 def pairs(rows):
-    with ui.grid(columns='auto 1fr').classes('w-full gap-x-4 gap-y-1 text-sm')
-    for key, value in rows:
-        _lbl(key, 'text-slate-500')
-        _lbl(str(value), 'break-words min-w-0')
+    with ui.grid(columns='auto 1fr').classes('w-full gap-x-4 gap-y-1 text-sm'):
+        for key, value in rows:
+            _lbl(key, 'text-slate-500')
+            _lbl(str(value), 'break-words min-w-0')
 
 def warnings(c):
     notes =[] if c['status'] == 'verified' else list(c['reasons'] or c['unknown'])
     ram= c.get('road_access')
     if ra in ('NARROW', 'RESTRICTED','NEEDS_FIELD_CHECK'):
         notes.append({'NARROW': 'Road on route is narrow', 'RESTRICTED': 'Route has size/weight limits or private access', 'NEEDS_FIELD_CHECK': 'Road width not recorded in graph'}[ra])
-        elif c.get('limits'):
+    elif c.get('limits'):
             notes.append('Route has recorded size/weight limits of private access')
-        if c.get('gap_m',0) > 50:
+    if c.get('gap_m',0) > 50:
             notes.append(f"Access point {c['gap_m']:,.of} m from the mapped road (straight line)")
-        if c.get('short'):
+    if c.get('short'):
             notes.append(f"confirmed {c['litres']:,.0f} L is less than the required volume ")
-        return notes
+    return notes
 
 @ui.page('/',title='Agni Raksha')
 def index():
     ui.query('.nicegui-content').classes('p-0 gap-0')
     ui.query('body').classes('bg-slate-100')
-    s = SimpleNamespace(src=data.Sources(RES.registry, RES.store), incident=None, result=None,busy=False, token=0, selected = None, litres=None , base=None, layers={} , hits={}, water=[], route = None, top=None, open={}, rows=[], page=1, list_token=0, refill_needed=True, seen=RES.store and RES.store.version, inc_lat=None, inc_lon=None, map_layer='both', basemap='offline', query={'text': '','type': '','water_status': '','authority':, 'scope': 'all'})
+    s = SimpleNamespace(src=data.Sources(RES.registry, RES.store), incident=None, result=None,busy=False, token=0, selected = None, litres=None , base=None, layers={} , hits={}, water=[], route = None, top=None, open={}, rows=[], page=1, list_token=0, refill_needed=True, seen=RES.store and RES.store.version, inc_lat=None, inc_lon=None, map_layer='both', basemap='offline', query={'text': '','type': '','water_status': '','authority': '',  'scope': 'all'})
     def clear(*kinds):
         for k in kinds:
-            [m.remove_layer(1) for 1 in s.;ayers.pop(k, [])]
+            [m.remove_layer(1) for l in s.layers.pop(k, [])]
             s.hits.pop(k, None)
 
 def draw(kind,shape,where,style,key=None):
@@ -149,7 +149,9 @@ def set_basemap(mode):
         m.remove_layer(s.base)
     t, s.base = RES.tiles, None
     if mode == 'omline':
-        s.base=m.tile_layer(url_template='/tiles/{z]/{x}/{y}.png', options=={'minzoom': t.minzoom, 'maxNativeZoom' : t.maxzoom, 'maxZoom':18, 'attribution' : t.attribution, **({'bounds': t.bounds} if t.bounds else{})})
+        s.base = m.tile_layer(url_template=OSM_URL, options={'maxZoom': 19, 'attribution': OSM_ATTR})
+    elif t:
+        s.base=m.tile_layer(url_template='/tiles/{z}/{x}/{y}.png', options={'minzoom': t.minzoom, 'maxNativeZoom' : t.maxzoom, 'maxZoom':18, 'attribution' : t.attribution, **({'bounds': t.bounds} if t.bounds else [])})
         note='OpenStreetMap (best effort), Switch to Offline if tiles fail.' if mode == 'omline' else '' if t else 'No offline basemap: belagavi_offline_map/.mbtiles missing'
         basemap_note.set_text(note)
         basemap_note.set_visibility(bool(note))
@@ -161,6 +163,28 @@ def draw_water(items=None):
         for rec, status in s.water:
             draw('water','circleMaker',[rec['latitude'], rec['longitude']], STYLE['selection'])
         map_key.refresh()
+
+async def draw_route(c=None):
+    clear('route')
+    inc, legs , fit_pts = list(s.incident or ()), [], ([list(s.incident)] if s.incident else [])
+    st = (s.result or {}).get('station')
+    if st and st.get('st') and st['st'].get('point'):
+        fit_pts.append(list(st['st']['point']))
+    if inc and st and st.get('path'):
+        st_p=await run.io_bound(routing.shape_path, st['path'])
+        legs.append((st_p, 'station_route'))
+    if inc and c and s.refill_needed:
+        fit_pts.append(list(c['point']))
+    if c.get('out_path'):
+        out_p, ret_p=await run.io_bound(routing.shape_trip, c)
+        legs += [([inc, out_p[0]], 'gap'), ([out_p[-1], list(c['point'])], 'gap'), (out_p, 'road'),(ret_p, 'return')]
+    for path, style in legs:
+        draw('route','polyline',path,STYLE[style])
+    s.route=bool(legs)
+    if len(fit_pts) >=2:
+        m.run_map_method ('fitBounds',[fit_pts, {'padding':[40,40],'maxZoom': 14}])
+    map_key.refresh()
+        
 
     
 

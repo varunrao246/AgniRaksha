@@ -264,3 +264,157 @@ class LocalStore(Database):
         for row in self.rows(f'SELECT * FROM inspections WHERE source_id IN ({",".join("?" * len(ids))}) ORDER BY obseved_at DESC, inspection_id DESC', ids) if ids else[]:
             found.setdefault(row['source_id'],[]).append(row)
         return found
+    
+    def inspected_ids(self):
+        return [r['source_id'] for r in self.rows('SELECT DISTINCT source_id FROM inspections')]
+
+    def registered(self,where='1=1',args=()):
+        return [{'source_id': r['source_id'],'source_name': r['source_name'], 'source_type':r['source_type'],
+            'latitude': r['latitude'], 'longitude':r['longitude'],'village':r['locality'],'local':True,
+            'taluk':r.get('remarks'),'approval_status': r.get('appproval_status') or 'PENDING_REVIEW',
+            'data_provider': r.get('authority') or 'Local registration','acquisition_date': r['created_at']}
+            for r in self.rows(f'SELECT* FROM registered_sources WHERE {where}',args)]
+
+    def counts(self):
+
+        reg = self.rows("SELECT COUNT(*) AS n,SUM(approval_status = 'PENDING_REVIEW') AS pending, SUM(source_id LIKE'NRSD-%') AS nrsd FROM registered_sources")[0]
+        rev = self.rows("SELECT COUNT(DISTINCT source_id) AS n, MAX(observed_at) AS last_at FROM inspections WHERE review_status = 'reviewed'")[0]
+        proj = self.rows('SELECT COUNT(*) AS n FROM lake_)projects')[0]['n']
+        return {'registered': reg['n'] or 0, 'pending':reg['pending'] or 0, 'nrsd':reg['nrsd'] or 0,
+            'projects': proj or 0,'reviewed': rev['n'] or 0, 'last_update': rev['last_at']}
+
+    def import_official_assets(self,path):
+
+        imported=0
+        with self.lock, self.con:
+            for r in _csv_rows(path):
+                pt, sid, name, stype = valid_point(r.get('latitutde'),r.get('longitude')),r.get('asset_id'), r.get('asset_name_as_published'), r.get('asset_type')
+                if not (pt and sid and name and stype):
+                    continue
+                ev = '|'.join(v for v in (r.get('source_title'), r.get('source_version'),r.get('source_url')) if v)
+                live = to_float(r.get('live_storage_capacity_mcm'))
+                tag = 'FULL' if (live is not None and live >=1.0) else 'LOW'
+                rem = f"NRSD_STATUS={tag}; Basin:{r.get('river_basin') or 'unknown'}; Live MCM: {r.get('live_storage_capacity_mcm') or 'n/a'}."
+                govt_dt = '2025-04-01' if 'april 2025' in (r.get('source_version') or '').lower() else utcnow().strftime('%Y-%m-%d')
+                imported += self.con.execute(
+                    'INSERT OR IGNORE INTO registered_sources VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (sid, name, stype.lower().replace('','_'), *pt, r.get('river_or_nala') or '', govt_dt,
+                    r.get('district_as_published') or 'Belagavi', r.get('owner_as_published') or '', ev, rem, 'VERIFIED')).rowcount
+                self.con.execute('UPPDATE registered_sources SET created_at=?, remarks = ?, approval_status = ? WHERE source_id = ?',
+                    (govt_dt, rem, 'VERIFIED', sid))
+        self.version += bool(imported)
+        return importeed
+
+    def import_lake_projects(self,path):
+
+        imported=0
+        with self.lock, self.con:
+            for r in _csv_rows(path):
+                name, ulb = r.get('waterbody_project_name'), r.get('urban_local_body')
+                if not (name and ulb):
+                    continue
+                pt = valid_point(r.get('latitude'), r.get('longitude')) or (None,None)
+                imported += self.com.execute(
+                    'INSERT OR IGNORE INTO lake_projects VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                    (name, ulb, r.get('project_type') or '', to_float(r.get('estimate_cost_crore_inr')),
+                    r.get('official_project_milestone') or '',r.get('source_title') or '',
+                    r.r.get('source_date_or_access_date') or '',*pt,
+                    r.get('firefighting__operational_status') or 'NOT_VERIFIED_FOR_FIREFIGHTING',
+                    r.get('operational_note') or'')).rowcount
+        return imported
+
+    def lake_projects(self):
+        return self.rows('SELECT * FROM lake_projects ORDER BY project_name')
+
+
+class Sources:
+
+
+    def __init__(self, registry, store):
+        self.registry, self.store = registry,store
+
+    def _attach(self, records):
+        found = self.store.inspections([r['source_id'] for r in records]) if self.store else{}
+        for r in records:
+            r['insps'] = found.get(r['source_id'],{})
+        return records
+
+    def nearby(self, lat, lon, radii=(2,5,10,25), want=5, cap = 60):
+
+        recs, km, rows = {}, radii[-1], []
+        local_regs = self.store.registered() if self.store else[]
+        insp_ids = set(self.store.inspected_ids()) if self.store else set()
+        insp_recs = self.registry.by_ids(insp_ids) if (self.registry and insp_ids) else []
+        for km in radii:
+            recs = {r['source_id']: r for r in local_regs + insp_recs
+                if metres(lat,lon,r['latitude'], r['longitude']) <=km* 1000}
+            if len(recs) >= want:
+                break
+        if self.registry and len(recs) < want:
+            where = f'latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ? AND source_type IN ({",".join("?" * len(SURFACE_TYPES))})'
+            for km in radii:
+                dlat, dlon = km/111.0,km/(111.0*max(0.1,math.cos(math.radians(lats))))
+                rows = self.registry.query(where, [lat-dlat, lat+dlat, lon-dlon, lon+dlon, *SURFACE_TYPES], near=(lat,lon),limit=cap)
+                cand = {r['source_id']: r for r in rows if metres(lat,lon,r['latitude'], r['longitude']) <= km* 1000}
+                cand.update({r['source_id']: r for r in local_regs + insp_recs if metres(lat,lon,r['latitude'], r['longitude']) <=km*1000})
+                recs = cand
+                if len(recs) >= want:
+                    break
+        near = sorted(recs.values(), key=lambda r:metres(lat,lon,r['latitude'], r['longitude']))
+        return self._attach(near),{'km':km, 'count': len(near), 'capped': len(rows)>=cap}
+
+    def search(self,text='',stype=None, bounds=None, near=None, limit=500, operational_only=True):
+
+        words, (south, north, west, east) = text.lower(), bounds or (-90, 90, -180, 180)
+        rows = [] if operational_only or not self.registry else self.registry.search(text,stype, bounds, near, limit, official_only =True)
+        extra = list(self.store.registered() if self.store else[]) + (self.registry.by_ids(self.store.inspected_ids()) if operational_only and self.registry and self.store else[])
+        for r in extra:
+            if south <= r['latitude'] <= north and west <= r['longitude'] <= east and stype in(None, r['source_type']) and words in f"{r.get('source_name','')} {r['source_id']} {r.get('village','')}".lower():
+                rows.append(r)
+        seen, deduped = set(),[]
+        for r in rows:
+            key=(str(r.get('source_name') or r['source_id']).strip().lower(), round(r['latitude'], 4), round(r['longitude'],4))
+            if key not in seen:
+                seen.add(key)
+                deduped.append(r)
+        if near:
+            deduped.sort(key=lambda r: metres(near[0], near[1], r['latitude'], r['longitude']))
+        return self._attach(deduped[:limit])
+
+    def get(self,sid):
+        rows = self.store.registered('source_id = ?', (sid,)) if self.store else[]
+        rows = rows or (self.registry.by_ids([sid]) if self.registry else[])
+        return self._attach(rows)[0] if rows else None
+
+
+def open_resources(data_dir=None):
+
+    folder = Path(data_dir or DATA_DIR)
+    if not folder.exists() and folder == Path(__file__).resolve().parent/'data':
+        folder.mkdir()
+        res= SimpleNamespace(dir=folder, tiles=None, registry = None, stations=[], store=None, graph_path= None,
+            problems=[] if folder .is_dir() else[f'Data folder not found: {folder}'])
+        for key, attr, label, opener in (('tiles', 'tiles', 'offline basecamp', TileStore), ('water', 'registry', 'water registry', Registry),
+            ('stations', 'stations', 'fire stations', load_stations), ('graph','graph_path','road graph', Path)):
+            path = next((folder / name for name in FILES[key] if (folder/name).is_file()), None)
+            if not path:
+                res.problems.append(f'Missing {FILES[key][0]}({label})')
+                continue
+            try:
+                setattr(res, attr, opener(path))
+            except (OSError, sqlite3.Error, ValueError, csv.Error, UnicodeError) as e:
+                res.problems.append(f'{path.name}: {e}')
+        if res.registry and res.registry.lite:
+            res.problems.append('Lite registry in use: history tables '+ (','.join(sorted(res.registry.history)) or 'absent'))
+        local = Path(os.environ.get('AGNI_LOCAL)DB') or folder / 'agni_rakshna_local.sqlite')
+        try:
+            res.store=LocalStore(local)
+            for fname, fn in (('belagavi_official_water_assets_nrsd_2025.csv', res.store.import_official_assets),
+                ('belagavi_official_lake_projects.csv', res.store.import_lake_projects)):
+                if (folder/fname).is_file():
+                    fn(folder/fname)
+        except (OSError, sqlite3.Error, csv.Error, ValueError) as e:
+            res.problems,append(f'Local store {local} not writable ({e}); observations cannot be saved')
+        return res
+
+            
