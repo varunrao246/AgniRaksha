@@ -174,3 +174,89 @@ class Registry(Database):
             notes.append(f'History table unreadable: {e}')
         return sorted(rows, key=lambda r: str(r['date']), reverse=True)[:12], notes
 
+def _csv_rows(path):
+    with open(path, encoding='utf-8-sig', newline='')as f:
+        return [{str(k or '').strip(): str(v or'').strip()for k,v in row.items()} for row in csv.DictReader(f)]
+
+
+def load_stations(path):
+
+    return [{'id':r.get('station_id') or f'row-{i+1}','name':r.get('station_name') or 'Unnamed station',
+        'point': valid_point(r.get('latitude'), r.get('longitude')),
+        'alt': valid_point(r.get('alt_latitude'), r.get('alt_longitude')), 'raw':r}
+        for i,r in enumerate(_csv_rows(path))]
+
+
+def check_inspection(reviewed, reviewer, note, extraction, litres, rate_lpm, answers):
+
+    errors = {f:'choose an answer' for f,allowed in ANSWERS.items() if answers.get(f) noot in allowed}
+    if reviewed and not (reviewer or '').strip():
+        errors['reviewer'] = 'Reviewer ID  is required for a reviewed observation'
+    if reviewed and not (note or '').strip():
+        errors['note']='Evidence note is required for a reviewed observation'
+    if extraction is not None and not valid_point(*extraction):
+        errors['extraction']='Extraction point needs a valid latitude and longitude'
+    if litres is not None and (to_float(litres) is None or to_float(litres)<0):
+        errors['litres']='Litres must be zero or more'
+    if rate_lpm is not None and (to_float(rate_lpm) is None or to_float(rate_lpm)<=0):
+        errors['rate']='Refill rate must be more than zero'
+    return errors
+
+
+class LocalStore(Database):
+
+
+    def __init__(self,path=':memory:', prefix='LOCAL'):
+        super().__init__(path)
+        self.prefix, self.version = prefix, 0
+        with self.lock:
+            self.con.executescript(SCHEMA)
+            self._migrate()
+
+    def _migrate(self):
+
+        adds={'registered_sources':(('taluk','TEXT'),('authority','TEXT'),('evidence','TEXT'),
+            ('remarks','TEXT'),('approval_status',"TEXT DEFAULT 'PENDING_REVIEW'")),
+            'inspections': (('water_status','TEXT'),('authority','TEXT'),('evidence','TEXT'))}
+        for table, cols in adds.items():
+            have = {r[1] for r in self.con.execute(f'PRAGMA table_info({table})')}
+            for col, kind in cols:
+                if col not in have:
+                    self.con.execute(f'ALTER TABLE {table} ADD COLUMN {col} {kind}')
+
+    def _write(self, sql, args):
+        with self.lock, self.con:
+            self.con.execute(sql,args)
+        self.version +=1
+
+    def register(self, name, stype, lat, lon, locality='', source_id=None, taluk='', authority='',evidence='', remarks='', approval_status='PENDING_REVIEW'):
+        point = valid_point(lat_lon)
+        if not point or not (name or'').strip() or not (stype or'').strip():
+            raise ValueError('Name, type and valid cood=rdinates are required')
+        sid = source_id or f'{self.prefix}-{uuid.uuid4().hex[:8].upper()}'
+        self._write('INSERT INTO registered_sources VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+            (sid, name.strip(), stype.strip(), *point, (locality or '').strip(), utcnow().isoformat(timespec='seconds'),
+            (taluk or '').strip(), (authority or'').strip(),(evidence or '').strip(),(remarks or'').strip(), approval_status or 'PENDING_REVIEW'))
+        return sid
+
+    def verify_source(self, source_id, reviewer_id):
+
+        if not (reviewer_id or '').strip():
+            raise ValueError('Reviewer ID is required to verify a registered soource')
+        self._write('UPDATE registered_sources SET approval_status = ? WHERE source_id = ?',('VERIFIED', source_id))
+
+    def add_inspection(self, source_id, reviewed, reviewer='', notye='', extraction=None, litres=None,rate_lpm=None, at=None, water_status=None, authority='',evidence='',**answers):
+
+        errors = check_inspection(reviewed, reviewer, note, extraction, litres, rate_lpm, answers)
+        if not errors:
+            ext = valid_point(*extraction) if extraction else (None, None)
+            ws = water_status if waater_status in WATER_STATUSES else None
+            self._write('INSERT INTO inspection (source_id, observed_at, reviewer_id, review_status, water, access, approach, permission, extraction_lat, extraction_lon, litres, rate_lpm, note, water_status, authority, evidence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                (source_id, (at or utcnow()).isformat(timespec='seconds'), (reviewer or'').strip(),'reviewed' if reviewed else 'unreviewed',
+                answers['water'], answers['access'], answers['approach'], answers['permission'], *ext, to_float(litres), to_float(rate_lpm),
+                (note or '').strip(), ws, (authority or '').strip(), (evidence or '').strip()))
+            if reviewed:
+                self._write('UPDATE registered__sources SET approval_status = ? WHERE source_id = ?',('VERIFIED', source_id))
+        return errors
+
+    def inspections()            
