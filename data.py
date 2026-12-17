@@ -98,5 +98,19 @@ class TileStore(Database):
     def tile(self,z,x,y):
         if not(self.minzoom<=z<=self.maxzoom and 0<=x<2**z and 0<=y<2**z):
             return None 
-        found=self.rows('SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=?',(z,x,(1 << z)-1-y))
-        return 
+        found=self.rows('SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=?',
+            (z,x,(1 << z)-1-y))
+        return bytes(found[0]['tile_data']) if found else None
+
+
+class Registry(Database):
+
+
+    def __init__(self,path):
+        super().__init__(path,readonly=True)
+        tables={r['name'] for r in self.rows("SELECT name FROM sqlite_master WHERE TYPE='table'")}
+        have=[r['name'] for r in self.rows('PRAGMA table_info(water_sources)')] if 'water_sources' in tables else[]
+        if {'source_id','source_type','latitude','longitude'}-set(have):
+            raise ValueError('table water_sources with source_id, source_type, latitude, longitude not found')
+        self.cols=[c for c in have if c not in WKT]
+        self.history=tables & {'historical_water_observations','reservoir_observations'}
