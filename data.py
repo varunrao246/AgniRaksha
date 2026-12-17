@@ -1,4 +1,3 @@
-"""Agni Raksha data: the four supplied datasets are opened read-only; user observations go to a separate store."""
 import csv
 import math
 import os
