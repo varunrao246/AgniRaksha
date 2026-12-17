@@ -12,7 +12,7 @@ SEARCH_S=60*float(os.environ.
 get('AGNI_FRESH_DAYS',7))
 SPEEDS={'motorway':60,'trunk':50,'primary':45,'secondary':40,'tertiary':25,'unclassified':25,
     'residential':20,'road':20,'service':15,'living_street':10,'track':10} 
-NOT_DRIVABLE = {'footway'.'path','step','cycleway','pedestrian','bridleway','corridor','construction','proposed','abondoned','platform','elevator','bus_guideway','raceway','busway'}
+NOT_DRIVABLE = {'footway','path','step','cycleway','pedestrian','bridleway','corridor','construction','proposed','abondoned','platform','elevator','bus_guideway','raceway','busway'}
 YES = {'yes','y','true','1','present','water','wet','available','granted','allowed'}
 NO ={'no','n','false','0','absent','dry','no_water','denied','refused','not_allowed'}
 NEGATIVE = (('wataer','no','Dry'),('access','no','No tender access'),('approach','narrow','Narrow approach'),('approach','blocked','Blocked'),('permission','no','Permission denied'))
