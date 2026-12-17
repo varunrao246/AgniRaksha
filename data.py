@@ -18,6 +18,7 @@ SURFACE_TYPES=('lake_or_pond','reservoir','tank','stream','canal','river','pond'
 WKT={'geometry','access_geometry','extraction_geometry'}
 ANSWERS={'water':('yes','no','unknown'), 'access':('yes','no','unknown'),
     'approach':('none','narrow','blocked','unknown'),'permission':('yes','no','unknown')}
+WATER_STATUSES=('FULL','LOW','DRY')
 SCHEMA='''
 CREATE TABLE IF NOT EXISTS registered_sources (source_id TEXT PRIMARY KEY, source_name TEXT NOT NULL, 
     source_type TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, locality TEXT, created_at TEXT NOT NULL);
