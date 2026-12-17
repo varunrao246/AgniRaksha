@@ -188,7 +188,7 @@ def load_stations(path):
 
 def check_inspection(reviewed, reviewer, note, extraction, litres, rate_lpm, answers):
 
-    errors = {f:'choose an answer' for f,allowed in ANSWERS.items() if answers.get(f) noot in allowed}
+    errors = {f:'choose an answer' for f,allowed in ANSWERS.items() if answers.get(f) not in allowed}
     if reviewed and not (reviewer or '').strip():
         errors['reviewer'] = 'Reviewer ID  is required for a reviewed observation'
     if reviewed and not (note or '').strip():
@@ -258,4 +258,9 @@ class LocalStore(Database):
                 self._write('UPDATE registered__sources SET approval_status = ? WHERE source_id = ?',('VERIFIED', source_id))
         return errors
 
-    def inspections()            
+    def inspections(self, ids):
+
+        ids, found = list(ids), {}
+        for row in self.rows(f'SELECT * FROM inspections WHERE source_id IN ({",".join("?" * len(ids))}) ORDER BY obseved_at DESC, inspection_id DESC', ids) if ids else[]:
+            found.setdefault(row['source_id'],[]).append(row)
+        return found
