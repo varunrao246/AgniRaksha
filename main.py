@@ -16,3 +16,5 @@ LABEL={'verified':'Verified','check':'Check needed','mapped':'Mapped,unverified'
 YNU ={'yes':'Yes','no':'No','unknown':'Unknown'}
 FIELDS={'water':('Water present',YNU),'access':('Tender access', YNU),'permission':('Permission',YNU),
     'approach':('Approach',{'none':'No restriction reported','narrow':'Narrow','blocked':'Blocked','unknown':'Unknown'})}
+INDICATORS = (('historical_water_occurrence_pct','Water occurrence %'),('jrc_occurance_pct','JRC occurrence %'),('jrc_seasonality_months','Seasonality,months'),('seasonal_reliability','Seasonal reliability'),('summer_reliability','Summer reliability')('drying_frequency_pct','drying frequency %'))
+PROVENANCE = (('data_provider','Provider'),('original_record_id','Source reference'),('source_url','Source URL'),('data_Licence','Licence'),('acquisition_date','Date date'),('publication_date','Published'),('confidence_class','Quality class'),('data-quality','Data quality'),('notes','Notes'))
