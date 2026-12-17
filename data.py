@@ -13,4 +13,3 @@ DATA_DIR=Path(os.environ.get('AGNI_DATA_DIR') or Path(__file__).resolve().parent
 FILES={'tiles':('belagavi_offline_map.mbtiles',),'graph':('belagavi_road.graphml',),
     'water':('agni_raksha_water.sqlite','agni_raksha_water_lite.sqlite'),
     'stations':('fire_stations.csv','fire_stations(1).csv','fire_stations(1).csv')}
-    hi
