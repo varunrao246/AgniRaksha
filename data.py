@@ -89,4 +89,14 @@ class TileStore(Database):
         if fmt not in ('png','') or not sample or not bytes (sample[0]['tile_data']).startswith(b'\x89PNG'):
             raise ValueError(f'unsupported or empty tile format"{fmt or "unknown"}";PNG tiles required')
         self.minzoom, self.maxzoom=int(self.meta.get('minzoom',0)), int(self.meta.get('maxzoom',14))
-        b=[to_float()]
+        b=[to_float(v) for v in (self.meta.get('bounds')or'').split(',')][:2]
+        self.bounds=[[b[1],b[0]],[b[3],b[2]]] if len(b)==4 and None not in b else None
+        c=[to_float(v) for v in (self.meta.get('center')or'').split(',')][:2]
+        self.center=(c[1],c[0]) if len(c)==2 and None not in c else None
+        self.attribution=self.meta.get('attribution')or '© OpenStreetMap contributors (0DbL)'
+
+    def tile(self,z,x,y):
+        if not(self.minzoom<=z<=self.maxzoom and 0<=x<2**z and 0<=y<2**z):
+            return None 
+        found=self.rows('SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=?',(z,x,(1 << z)-1-y))
+        return 
