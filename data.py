@@ -396,13 +396,13 @@ def open_resources(data_dir=None):
             problems=[] if folder .is_dir() else[f'Data folder not found: {folder}'])
     for key, attr, label, opener in (('tiles', 'tiles', 'offline basemap', TileStore), ('water', 'registry', 'water registry', Registry),
             ('stations', 'stations', 'fire stations', load_stations), ('graph','graph_path','road graph', Path)):
-            path = next((folder / name for name in FILES[key] if (folder/name).is_file()), None)
-    if not path:
-                res.problems.append(f'Missing {FILES[key][0]}({label})')
-                continue
-    try:
+        path = next((folder / name for name in FILES[key] if (folder/name).is_file()), None)
+        if not path:
+            res.problems.append(f'Missing {FILES[key][0]}({label})')
+            continue
+        try:
                 setattr(res, attr, opener(path))
-    except (OSError, sqlite3.Error, ValueError, csv.Error, UnicodeError) as e:
+        except (OSError, sqlite3.Error, ValueError, csv.Error, UnicodeError) as e:
                 res.problems.append(f'{path.name}: {e}')
     if res.registry and res.registry.lite:
             res.problems.append('Lite registry in use: history tables '+ (','.join(sorted(res.registry.history)) or 'absent'))
