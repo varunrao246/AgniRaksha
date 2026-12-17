@@ -9,9 +9,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 DATA_DIR=Path(os.environ.get('AGNI_DATA_DIR') or Path(__file__).resolve().parent/'data')
-FILES={'tiles':('belagavi_offline_map.mbtiles',),'graph':('belagavi_road.graphml',),
+FILES={'tiles':('belagavi_offline_map.mbtiles',),'graph':('belagavi_roads.graphml',),
     'water':('agni_raksha_water.sqlite','agni_raksha_water_lite.sqlite'),
-    'stations':('fire_stations.csv','fire_stations(1).csv','fire_stations(1).csv')}
+    'stations':('fire_stations.csv','fire_stations(1).csv','fire_stations (1).csv')}
 SURFACE_TYPES=('lake_or_pond','reservoir','tank','stream','canal','river','pond','water_body','lake',
     'pond_or_tank','storage_tank','farm_pond','water_tower','check_dam','water_works')
 WKT={'geometry','access_geometry','extraction_geometry'}
@@ -188,9 +188,9 @@ def load_stations(path):
 
 def check_inspection(reviewed, reviewer, note, extraction, litres, rate_lpm, answers):
 
-    errors = {f:'choose an answer' for f,allowed in ANSWERS.items() if answers.get(f) not in allowed}
+    errors = {f:'Choose an answer' for f,allowed in ANSWERS.items() if answers.get(f) not in allowed}
     if reviewed and not (reviewer or '').strip():
-        errors['reviewer'] = 'Reviewer ID  is required for a reviewed observation'
+        errors['reviewer'] = 'Reviewer ID is required for a reviewed observation'
     if reviewed and not (note or '').strip():
         errors['note']='Evidence note is required for a reviewed observation'
     if extraction is not None and not valid_point(*extraction):
@@ -229,9 +229,9 @@ class LocalStore(Database):
         self.version +=1
 
     def register(self, name, stype, lat, lon, locality='', source_id=None, taluk='', authority='',evidence='', remarks='', approval_status='PENDING_REVIEW'):
-        point = valid_point(lat_lon)
+        point = valid_point(lat,lon)
         if not point or not (name or'').strip() or not (stype or'').strip():
-            raise ValueError('Name, type and valid cood=rdinates are required')
+            raise ValueError('Name, type and valid coordinates are required')
         sid = source_id or f'{self.prefix}-{uuid.uuid4().hex[:8].upper()}'
         self._write('INSERT INTO registered_sources VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
             (sid, name.strip(), stype.strip(), *point, (locality or '').strip(), utcnow().isoformat(timespec='seconds'),
@@ -241,26 +241,180 @@ class LocalStore(Database):
     def verify_source(self, source_id, reviewer_id):
 
         if not (reviewer_id or '').strip():
-            raise ValueError('Reviewer ID is required to verify a registered soource')
+            raise ValueError('Reviewer ID is required to verify a registered source')
         self._write('UPDATE registered_sources SET approval_status = ? WHERE source_id = ?',('VERIFIED', source_id))
 
-    def add_inspection(self, source_id, reviewed, reviewer='', notye='', extraction=None, litres=None,rate_lpm=None, at=None, water_status=None, authority='',evidence='',**answers):
+    def add_inspection(self, source_id, reviewed, reviewer='', note='', extraction=None, litres=None,rate_lpm=None, at=None, water_status=None, authority='',evidence='',**answers):
 
         errors = check_inspection(reviewed, reviewer, note, extraction, litres, rate_lpm, answers)
         if not errors:
             ext = valid_point(*extraction) if extraction else (None, None)
-            ws = water_status if waater_status in WATER_STATUSES else None
-            self._write('INSERT INTO inspection (source_id, observed_at, reviewer_id, review_status, water, access, approach, permission, extraction_lat, extraction_lon, litres, rate_lpm, note, water_status, authority, evidence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                (source_id, (at or utcnow()).isformat(timespec='seconds'), (reviewer or'').strip(),'reviewed' if reviewed else 'unreviewed',
+            ws = water_status if water_status in WATER_STATUSES else None
+            self._write('INSERT INTO inspections (source_id, observed_at, reviewer_id, review_status, water, access, approach, permission, extraction_lat, extraction_lon, litres, rate_lpm, note, water_status, authority, evidence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                (source_id, (at or utcnow()).isoformat(timespec='seconds'), (reviewer or'').strip(),'reviewed' if reviewed else 'unreviewed',
                 answers['water'], answers['access'], answers['approach'], answers['permission'], *ext, to_float(litres), to_float(rate_lpm),
                 (note or '').strip(), ws, (authority or '').strip(), (evidence or '').strip()))
             if reviewed:
-                self._write('UPDATE registered__sources SET approval_status = ? WHERE source_id = ?',('VERIFIED', source_id))
+                self._write('UPDATE registered_sources SET approval_status = ? WHERE source_id = ?',('VERIFIED', source_id))
         return errors
 
     def inspections(self, ids):
 
         ids, found = list(ids), {}
-        for row in self.rows(f'SELECT * FROM inspections WHERE source_id IN ({",".join("?" * len(ids))}) ORDER BY obseved_at DESC, inspection_id DESC', ids) if ids else[]:
+        for row in self.rows(f'SELECT * FROM inspections WHERE source_id IN ({",".join("?" * len(ids))}) ORDER BY observed_at DESC, inspection_id DESC', ids) if ids else[]:
             found.setdefault(row['source_id'],[]).append(row)
         return found
+    
+    def inspected_ids(self):
+        return [r['source_id'] for r in self.rows('SELECT DISTINCT source_id FROM inspections')]
+
+    def registered(self,where='1=1',args=()):
+        return [{'source_id': r['source_id'],'source_name': r['source_name'], 'source_type':r['source_type'],
+            'latitude': r['latitude'], 'longitude':r['longitude'],'village':r['locality'],'local':True,
+            'taluk': r.get('taluk'), 'authority': r.get('authority'), 'evidence': r.get('evidence'),'remarks':r.get('remarks'),'approval_status': r.get('approval_status') or 'PENDING_REVIEW',
+            'data_provider': r.get('authority') or 'Local registration','acquisition_date': r['created_at']}
+            for r in self.rows(f'SELECT* FROM registered_sources WHERE {where}',args)]
+
+    def counts(self):
+
+        reg = self.rows("SELECT COUNT(*) AS n,SUM(approval_status = 'PENDING_REVIEW') AS pending, SUM(source_id LIKE'NRSD-%') AS nrsd FROM registered_sources")[0]
+        rev = self.rows("SELECT COUNT(DISTINCT source_id) AS n, MAX(observed_at) AS last_at FROM inspections WHERE review_status = 'reviewed'")[0]
+        proj = self.rows('SELECT COUNT(*) AS n FROM lake_projects')[0]['n']
+        return {'registered': reg['n'] or 0, 'pending':reg['pending'] or 0, 'nrsd':reg['nrsd'] or 0,
+            'projects': proj or 0,'reviewed': rev['n'] or 0, 'last_update': rev['last_at']}
+
+    def import_official_assets(self,path):
+
+        imported=0
+        with self.lock, self.con:
+            for r in _csv_rows(path):
+                pt, sid, name, stype = valid_point(r.get('latitude'),r.get('longitude')),r.get('asset_id'), r.get('asset_name_as_published'), r.get('asset_type')
+                if not (pt and sid and name and stype):
+                    continue
+                ev = '|'.join(v for v in (r.get('source_title'), r.get('source_version'),r.get('source_url')) if v)
+                live = to_float(r.get('live_storage_capacity_mcm'))
+                tag = 'FULL' if (live is not None and live >=1.0) else 'LOW'
+                rem = f"NRSD_STATUS={tag}; Basin:{r.get('river_basin') or 'unknown'}; Live MCM: {r.get('live_storage_capacity_mcm') or 'n/a'}."
+                govt_dt = '2025-04-01' if 'april 2025' in (r.get('source_version') or '').lower() else utcnow().strftime('%Y-%m-%d')
+                imported += self.con.execute(
+                    'INSERT OR IGNORE INTO registered_sources VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (sid, name, stype.lower().replace(' ','_'), *pt, r.get('river_or_nala') or '', govt_dt,
+                    r.get('district_as_published') or 'Belagavi', r.get('owner_as_published') or '', ev, rem, 'VERIFIED')).rowcount
+                self.con.execute('UPDATE registered_sources SET created_at=?, remarks = ?, approval_status = ? WHERE source_id = ?',
+                    (govt_dt, rem, 'VERIFIED', sid))
+        self.version += bool(imported)
+        return imported
+
+    def import_lake_projects(self,path):
+
+        imported=0
+        with self.lock, self.con:
+            for r in _csv_rows(path):
+                name, ulb = r.get('waterbody_project_name'), r.get('urban_local_body')
+                if not (name and ulb):
+                    continue
+                pt = valid_point(r.get('latitude'), r.get('longitude')) or (None,None)
+                imported += self.con.execute(
+                    'INSERT OR IGNORE INTO lake_projects VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                    (name, ulb, r.get('project_type') or '', to_float(r.get('estimated_cost_crore_inr')),
+                    r.get('official_project_milestone') or '',r.get('source_title') or '',
+                    r.get('source_date_or_access_date') or '',*pt,
+                    r.get('firefighting_operational_status') or 'NOT_VERIFIED_FOR_FIREFIGHTING',
+                    r.get('operational_note') or'')).rowcount
+        return imported
+
+    def lake_projects(self):
+        return self.rows('SELECT * FROM lake_projects ORDER BY project_name')
+
+
+class Sources:
+
+
+    def __init__(self, registry, store):
+        self.registry, self.store = registry,store
+
+    def _attach(self, records):
+        found = self.store.inspections([r['source_id'] for r in records]) if self.store else{}
+        for r in records:
+            r['insps'] = found.get(r['source_id'],[])
+        return records
+
+    def nearby(self, lat, lon, radii=(2,5,10,25), want=5, cap = 60):
+
+        recs, km, rows = {}, radii[-1], []
+        local_regs = self.store.registered() if self.store else[]
+        insp_ids = set(self.store.inspected_ids()) if self.store else set()
+        insp_recs = self.registry.by_ids(insp_ids) if (self.registry and insp_ids) else []
+        for km in radii:
+            recs = {r['source_id']: r for r in local_regs + insp_recs
+                if metres(lat,lon,r['latitude'], r['longitude']) <=km* 1000}
+            if len(recs) >= want:
+                break
+        if self.registry and len(recs) < want:
+            where = f'latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ? AND source_type IN ({",".join("?" * len(SURFACE_TYPES))})'
+            for km in radii:
+                dlat, dlon = km/111.0,km/(111.0*max(0.1,math.cos(math.radians(lat))))
+                rows = self.registry.query(where, [lat-dlat, lat+dlat, lon-dlon, lon+dlon, *SURFACE_TYPES], near=(lat,lon),limit=cap)
+                cand = {r['source_id']: r for r in rows if metres(lat,lon,r['latitude'], r['longitude']) <= km* 1000}
+                cand.update({r['source_id']: r for r in local_regs + insp_recs if metres(lat,lon,r['latitude'], r['longitude']) <=km*1000})
+                recs = cand
+                if len(recs) >= want:
+                    break
+        near = sorted(recs.values(), key=lambda r:metres(lat,lon,r['latitude'], r['longitude']))
+        return self._attach(near),{'km':km, 'count': len(near), 'capped': len(rows)>=cap}
+
+    def search(self,text='',stype=None, bounds=None, near=None, limit=500, operational_only=True):
+
+        words, (south, north, west, east) = text.lower(), bounds or (-90, 90, -180, 180)
+        rows = [] if operational_only or not self.registry else self.registry.search(text,stype, bounds, near, limit, official_only =True)
+        extra = list(self.store.registered() if self.store else[]) + (self.registry.by_ids(self.store.inspected_ids()) if operational_only and self.registry and self.store else[])
+        for r in extra:
+            if south <= r['latitude'] <= north and west <= r['longitude'] <= east and stype in(None, r['source_type']) and words in f"{r.get('source_name','')} {r['source_id']} {r.get('village','')}".lower():
+                rows.append(r)
+        seen, deduped = set(),[]
+        for r in rows:
+            key=(str(r.get('source_name') or r['source_id']).strip().lower(), round(r['latitude'], 4), round(r['longitude'],4))
+            if key not in seen:
+                seen.add(key)
+                deduped.append(r)
+        if near:
+            deduped.sort(key=lambda r: metres(near[0], near[1], r['latitude'], r['longitude']))
+        return self._attach(deduped[:limit])
+
+    def get(self,sid):
+        rows = self.store.registered('source_id = ?', (sid,)) if self.store else[]
+        rows = rows or (self.registry.by_ids([sid]) if self.registry else[])
+        return self._attach(rows)[0] if rows else None
+
+
+def open_resources(data_dir=None):
+
+    folder = Path(data_dir or DATA_DIR)
+    if not folder.exists() and folder == Path(__file__).resolve().parent/'data':
+        folder.mkdir()
+    res= SimpleNamespace(dir=folder, tiles=None, registry = None, stations=[], store=None, graph_path= None,
+            problems=[] if folder .is_dir() else[f'Data folder not found: {folder}'])
+    for key, attr, label, opener in (('tiles', 'tiles', 'offline basemap', TileStore), ('water', 'registry', 'water registry', Registry),
+            ('stations', 'stations', 'fire stations', load_stations), ('graph','graph_path','road graph', Path)):
+        path = next((folder / name for name in FILES[key] if (folder/name).is_file()), None)
+        if not path:
+            res.problems.append(f'Missing {FILES[key][0]}({label})')
+            continue
+        try:
+                setattr(res, attr, opener(path))
+        except (OSError, sqlite3.Error, ValueError, csv.Error, UnicodeError) as e:
+                res.problems.append(f'{path.name}: {e}')
+    if res.registry and res.registry.lite:
+            res.problems.append('Lite registry in use: history tables '+ (','.join(sorted(res.registry.history)) or 'absent'))
+    local = Path(os.environ.get('AGNI_LOCAL_DB') or folder / 'agni_raksha_local.sqlite')
+    try:
+            res.store=LocalStore(local)
+            for fname, fn in (('belagavi_official_water_assets_nrsd_2025.csv', res.store.import_official_assets),
+                ('belagavi_official_lake_projects.csv', res.store.import_lake_projects)):
+                if (folder/fname).is_file():
+                    fn(folder/fname)
+    except (OSError, sqlite3.Error, csv.Error, ValueError) as e:
+            res.problems.append(f'Local store {local} not writable ({e}); observations cannot be saved')
+    return res
+
+            
