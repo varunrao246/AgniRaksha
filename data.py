@@ -1,4 +1,3 @@
-"""Agni Raksha data: the four supplied datasets are opened read-only; user observations go to a separate store."""
 import csv
 import math
 import os
@@ -9,7 +8,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-<<<<<<< HEAD
 DATA_DIR=Path(os.environ.get('AGNI_DATA_DIR') or Path(__file__).resolve().parent/'data')
 FILES={'tiles':('belagavi_offline_map.mbtiles',),'graph':('belagavi_road.graphml',),
     'water':('agni_raksha_water.sqlite','agni_raksha_water_lite.sqlite'),
@@ -20,25 +18,6 @@ WKT={'geometry','access_geometry','extraction_geometry'}
 ANSWERS={'water':('yes','no','unknown'), 'access':('yes','no','unknown'),
     'approach':('none','narrow','blocked','unknown'),'permission':('yes','no','unknown')}
 WATER_STATUSES=('FULL','LOW','DRY')
-SCHEMA='''
-CREATE TABLE IF NOT EXISTS registered_sources (source_id TEXT PRIMARY KEY, source_name TEXT NOT NULL, 
-    source_type TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, locality TEXT, created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS inspections(inspection_id INT PRIMARY KEY AUTOINCREMENT, source_id TEXT NOT NULL,
-    observed_at TEXT NOT NULL, reviewer_id TEXT, review_status TEXT NOT NULL, water TEXT NOT NULL, access TEXT NOT NULL,
-    approach TEXT NOT NULL, permission TEXT NOT NULL, extraction_lon REAL, litres REAL,
-    rate_lpm REAL, note TEXT);
-CREATE INDEX IF NOT EXISTS inspections_by_source ON inspections(source_id,observed_at);
-=======
-DATA_DIR = Path(os.environ.get('AGNI_DATA_DIR') or Path(__file__).resolve().parent / 'data')
-FILES = {'tiles': ('belagavi_offline_map.mbtiles',), 'graph': ('belagavi_roads.graphml',),
-         'water': ('agni_raksha_water.sqlite', 'agni_raksha_water_lite.sqlite'),
-         'stations': ('fire_stations.csv', 'fire_stations(1).csv', 'fire_stations (1).csv')}
-SURFACE_TYPES = ('lake_or_pond', 'reservoir', 'tank', 'stream', 'canal', 'river', 'pond', 'water_body', 'lake',
-                 'pond_or_tank', 'storage_tank', 'farm_pond', 'water_tower', 'check_dam', 'water_works')
-WKT = {'geometry', 'access_geometry', 'extraction_geometry'}  # never loaded; attribute queries only
-ANSWERS = {'water': ('yes', 'no', 'unknown'), 'access': ('yes', 'no', 'unknown'),
-           'approach': ('none', 'narrow', 'blocked', 'unknown'), 'permission': ('yes', 'no', 'unknown')}
-WATER_STATUSES = ('FULL', 'LOW', 'DRY')
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS registered_sources (source_id TEXT PRIMARY KEY, source_name TEXT NOT NULL,
   source_type TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL, locality TEXT, created_at TEXT NOT NULL,
@@ -52,7 +31,6 @@ CREATE INDEX IF NOT EXISTS reg_approval_idx ON registered_sources (approval_stat
 CREATE TABLE IF NOT EXISTS lake_projects (project_name TEXT PRIMARY KEY, urban_local_body TEXT NOT NULL,
   project_type TEXT, estimated_cost_crore_inr REAL, official_project_milestone TEXT, source_title TEXT,
   source_date TEXT, latitude REAL, longitude REAL, operational_status TEXT NOT NULL, operational_note TEXT);
->>>>>>> origin/main
 '''
 
 
