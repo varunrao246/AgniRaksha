@@ -49,4 +49,44 @@ def valid_point(lat,lon):
     return (lat,lon) if ok else None
 
 
-def parse_time
+def parse_time(text):
+
+    try:
+        moment=datetime.fromisoformat(str(text).strip().replace('Z','+00:00'))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def metres(lat1,lon1,lat2,lon2):
+
+    p1,p2=math.radians(lat1),math.radians(lat2)
+    a=math.sin((p2-p1)/2)**2+math.cos(p1)*math.cos(p2)*math.sin(math.radians(lon2-lon1)/2)**2
+    return 12742000*math.asin(math.sqrt(a))
+
+
+class Database:
+
+
+    def __init__(self,path,readonly=False):
+        target=f'{Path(path).resolve().as_uri()}?mode=ro' if readonly else str(path)
+        self.con=sqlite3.connect(target,uri=readonly,check_same_thread=False)
+        self.con.row_factory=sqlite3.Row 
+        self.lock=threading.Lock()
+
+    def rows(self,sql,args=()):
+        with self.lock:
+            return [dict(row) for row in self.con.execute(sql,list(args))]
+
+
+class TileStore(Database):
+
+
+    def __init__(self,path):
+        super().__init__(path,readonly=True)
+        self.meta={r['name']:r['value'] for r in self.rows('SELECT name, value FROM metadata')}
+        sample,fmt=self.rows('SELECT tile_data FROM tiles LIMIT 1'), (self.meta.get('format') or '').lower()
+        if fmt not in ('png','') or not sample or not bytes (sample[0]['tile_data']).startswith(b'\x89PNG'):
+            raise ValueError(f'unsupported or empty tile format"{fmt or "unknown"}";PNG tiles required')
+        self.minzoom, self.maxzoom=int(self.meta.get('minzoom',0)), int(self.meta.get('maxzoom',14))
+        b=[to_float()]
