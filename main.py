@@ -12,7 +12,7 @@ from nicegui import app, background_tasks, run,ui
 import data
 import routing
 
-HOST, PORT = os.environ.get('AGNI_HOST','127.0.0.1'),int(os.environ.get('AGNI_PORT','8080'))
+HOST, PORT = os.environ.get('AGNI_HOST','127.0.0.1'),int(os.environ.get('AGNI_PORT','8082'))
 MAX_MARKERS=int(os.environ.get('AGNI_MAX_MARKERS',100))
 OSM_URL='https://tile.openstreetmap.org/{z}/{x}/{y}.png'
 OSM_ATTR='&copy; <a href ="https://tile.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
@@ -42,13 +42,13 @@ async def startup():
     try:
         if RES.registry:
             await run.io_bound(RES.registry.summarize)
-    except Exceptiona as e:
+    except Exception as e:
         RES.problem.append(f'Registry summary failed: {e}')
     try:
         if RES.graph_path:
-            GRAPH.graph=routing.Roadgraph(*await run.cpu_bound(routing.read_graph, RES.graph_path))
+            GRAPH.graph=routing.RoadGraph(*await run.cpu_bound(routing.read_graph, RES.graph_path))
     except Exception as e:
-        RES.problem.append(f'{RES.graph_path.name}: {e}')
+        RES.problems.append(f'{RES.graph_path.name}: {e}')
     GRAPH.loading = False
     GRAPH.ready.set()
 
