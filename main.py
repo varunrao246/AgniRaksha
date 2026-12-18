@@ -12,7 +12,7 @@ from nicegui import app, background_tasks, run,ui
 import data
 import routing
 
-HOST, PORT = os.environ.get('AGNI_HOST','127.0.0.1'),int(os.environ.get('AGNI_PORT','8082'))
+HOST, PORT = os.environ.get('AGNI_HOST','127.0.0.1'),int(os.environ.get('AGNI_PORT','8083'))
 MAX_MARKERS=int(os.environ.get('AGNI_MAX_MARKERS',100))
 OSM_URL='https://tile.openstreetmap.org/{z}/{x}/{y}.png'
 OSM_ATTR='&copy; <a href ="https://tile.openstreetmap.org/copyright">OpenStreetMap</a> contributors'

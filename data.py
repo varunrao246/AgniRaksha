@@ -39,7 +39,7 @@ def utcnow():
 
 
 def to_float(value):
-    """Parse a number defensively: NULL, blanks and junk become None, never 0."""
+    """Parsing a number"""
     try:
         number = float(str(value).strip())
     except (TypeError, ValueError):
@@ -48,14 +48,13 @@ def to_float(value):
 
 
 def valid_point(lat, lon):
-    """(lat, lon) in WGS84 order, or None for missing, out-of-range or 0,0 coordinates."""
+    #check whether the latitude and longitude are valid
     lat, lon = to_float(lat), to_float(lon)
     ok = lat is not None and lon is not None and -90 <= lat <= 90 and -180 <= lon <= 180 and (lat, lon) != (0, 0)
     return (lat, lon) if ok else None
 
 
 def parse_time(text):
-    """ISO date or datetime -> timezone-aware datetime (UTC when no zone is given), else None."""
     try:
         moment = datetime.fromisoformat(str(text).strip().replace('Z', '+00:00'))
     except ValueError:
@@ -64,14 +63,12 @@ def parse_time(text):
 
 
 def metres(lat1, lon1, lat2, lon2):
-    """Great-circle (air) distance. It only bounds searches; it never stands in for a road route."""
     p1, p2 = math.radians(lat1), math.radians(lat2)
     a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
     return 12742000 * math.asin(math.sqrt(a))
 
 
 class Database:
-    """SQLite connection shared by UI threads; the lock keeps each statement and write atomic."""
 
     def __init__(self, path, readonly=False):
         target = f'{Path(path).resolve().as_uri()}?mode=ro' if readonly else str(path)
@@ -85,7 +82,6 @@ class Database:
 
 
 class TileStore(Database):
-    """Read-only MBTiles basemap: tiles are stored in TMS row order and served as XYZ PNG."""
 
     def __init__(self, path):
         super().__init__(path, readonly=True)
@@ -107,7 +103,6 @@ class TileStore(Database):
 
 
 class Registry(Database):
-    """Read-only imported water registry. Parameterised, bounded queries only; WKT geometry is never loaded."""
 
     def __init__(self, path):
         super().__init__(path, readonly=True)
@@ -122,7 +117,7 @@ class Registry(Database):
 
     def query(self, where='1=1', args=(), near=None, limit=200):
         sql, args = f'{self.select} WHERE {where}', list(args)
-        if near:  # nearest first, by an equirectangular approximation that SQLite can evaluate
+        if near:  # takes nearest first
             sql += ' ORDER BY (latitude-?)*(latitude-?) + (longitude-?)*(longitude-?)*?'
             args += [near[0], near[0], near[1], near[1], math.cos(math.radians(near[0])) ** 2]
         return [r for r in self.rows(sql + ' LIMIT ?', args + [limit]) if valid_point(r['latitude'], r['longitude'])]
@@ -148,14 +143,12 @@ class Registry(Database):
         return self.query(' AND '.join(where), args, near, limit)
 
     def summarize(self):
-        """Type list and coverage figures for filters and the status disclosure (run once, in the background)."""
         inside = 'SUM(inside_district = 1)' if 'inside_district' in self.cols else 'NULL'
         verified = "SUM(lower(verification_status) = 'verified')" if 'verification_status' in self.cols else 'NULL'
         self.types = [r['t'] for r in self.rows('SELECT DISTINCT source_type AS t FROM water_sources WHERE source_type IS NOT NULL ORDER BY 1')]
         self.summary = self.rows(f'SELECT COUNT(*) AS n, {inside} AS inside, {verified} AS verified FROM water_sources')[0]
 
     def history_for(self, rec):
-        """Dated history by exact source_id; reservoir rows from another taluk are skipped, never remapped."""
         rows, notes, sid, taluk = [], [], rec['source_id'], str(rec.get('taluk') or '').strip().lower()
         try:
             if 'historical_water_observations' in self.history:
