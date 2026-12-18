@@ -219,4 +219,24 @@ def index():
             ([('#ea580c', 'place', 'Nearest fire station')] if hl_st else []) + \
             ([('#2a81cb', 'place', 'Official Fire Station')] if s.layers.get('stations') else []) + \
             ([('#dc2626', 'horizontal_rule', 'Station routine'),('#1e293b', 'horizontal_rules', 'water path out'), ('37C3AED',
-            'more_horiz', 'Return path'), ('#64748b','more_horiz', 'Off-road gap')] if s.routr else[])   
+            'more_horiz', 'Return path'), ('#64748b','more_horiz', 'Off-road gap')] if s.route else[])   
+        with _row('bg-white/95 border border-slate-200 rounded px-2 py-1 gap-x-3 text -xs test-slate-700') as key_row:
+            key_row.set_visibility(bool(items))
+            for color, iron , text in items:
+                with row('Items-center gap-1 no-wrap'):
+                    ui.icon(icon,size='14px',color=color)
+                    _lbl(text)
+            
+    def candidates():
+        return sum(((s.result or {}).get(k)or [] for k in ('verified', 'proviional','excluded')),[])
+    
+    def find(sid): return next ((c for c in candidates() if c['id'] == sid), None)
+
+    async def on_click(e):
+        lat,lon = (e.args.get('lating') or {}).get('lat'),(e.args.get('lating') or {}).get('lng')
+        if lat is None oor lon is None: return
+        found=hit(lat,lon,e.args,get('zoom',m.zoom))
+        if found and found[0] == 'water': await select_source(found[1])
+        elif found and found[0] == 'stations': show_station(found[1])
+        elif not found and tabs.value =='incident': await place_incident(lat,lon)
+
