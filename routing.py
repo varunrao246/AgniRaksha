@@ -227,4 +227,134 @@ def assess(rec, now=None, fresh_days=FRESH_DAYS):
 
     if rec.get('local') and rec.get('approval_status') == 'VERIFIED' and not last:
         unknown = []
-    metric = lambda k : next((o[k] for o in obs if o[review_status] != 'unreviewed' and o.get(k) is not None), None)        
+    metric = lambda k : next((o[k] for o in obs if o[review_status] != 'unreviewed' and o.get(k) is not None), None)
+    status = 'unavailable' if reasons else 'verified' if not unknown else 'check' if last else 'mapped'
+    ws = _operational_water_status(obs, last, newer, status, rec)
+    return {'status': status, 'water_status': ws, 'eligibility': _eligibility_status(rec, status, ws, last, ext, reasons),
+            'reasons': reasons, 'unknown': unknown, 'point': point, 'point_kind': kind, 'last': last,
+            'checked': last and last['observed_at'] or rec.get('acquisition_date'), 'litres': metric('litres'), 'rate': metric('rate_lpm')}
+
+
+GOV_PROVIDERS = ('ministry of jal shakti', 'ksrsac', 'kgis', 'nwic', 'cwc', 'cgwb', 'isro', 'nrsc', 'government')
+
+
+def _eligibility_status(rec, status, ws, last, ext, reasons):
+    """Map evidence into operational eligibility without inventing missing confirmations."""
+    if status == 'verified' and ws in ('FULL', 'LOW'):
+        return 'VERIFIED_USABLE'
+    if any('Class E' in r or 'Permission denied' in r for r in reasons):
+        return 'RESTRICTED'
+    if status == 'unavailable' or ws == 'DRY':
+        return 'UNAVAILABLE'
+    if last is None:
+        prov = str(rec.get('data_provider') or '').lower()
+        return 'GOVERNMENT_LISTED' if (rec.get('local') or any(k in prov for k in GOV_PROVIDERS)) else 'NOT_CONFIRMED'
+    return 'ACCESS_NOT_CONFIRMED' if (last.get('access') == 'unknown' or last.get('approach') == 'unknown' or not ext) else 'STATUS_NOT_CONFIRMED'
+
+
+def _operational_water_status(obs, last, newer, status, rec=None):
+    """Only FULL, LOW, DRY, or None when water condition cannot be established."""
+    active = ([last] if last else []) + newer
+    if any(o.get('water') == 'no' or o.get('water_status') == 'DRY' for o in active):
+        return 'DRY'
+    if status == 'verified' and last:
+        return 'LOW' if last.get('water_status') == 'LOW' else 'FULL'
+    if last and last.get('water_status') in ('FULL', 'LOW'):
+        return last['water_status']
+    if rec and rec.get('local') and rec.get('approval_status') == 'VERIFIED':
+        return 'LOW' if 'NRSD_STATUS=LOW' in str(rec.get('remarks') or '') else 'FULL'
+    return None
+
+
+def distinct(a, b):
+    """Different physical site: more than 50 m apart and not the same original record."""
+    ref = a['rec'].get('original_record_id')
+    return not (ref and ref == b['rec'].get('original_record_id')) and metres(*a['point'], *b['point']) > 50
+
+
+def nearest_station(graph, srch, stations, lat=None, lon=None):
+    """Mapped station with shortest estimated road time (or straight-line fallback if road snapping failed)."""
+    best = None
+    if graph is not None and srch is not None:
+        for st in stations:
+            state = st['raw'].get('current_operational_status', '').lower()
+            if not st['point'] or any(w in state for w in ('closed', 'inactive', 'non-operational', 'not operational')):
+                continue
+            n, gap = graph.snap(*st['point'])
+            if gap <= SNAP_M and n in srch.rd and (best is None or srch.rd[n] < best['s']):
+                best = {'st': st, 's': srch.rd[n], 'node': n}
+        if best:
+            best['m'], best['limits'], best['path'] = graph.leg(graph.walk(srch.rp, best['node']))
+            return best
+    if lat is not None and lon is not None:
+        for st in stations:
+            state = st['raw'].get('current_operational_status', '').lower()
+            if not st['point'] or any(w in state for w in ('closed', 'inactive', 'non-operational', 'not operational')):
+                continue
+            d = metres(lat, lon, *st['point'])
+            if best is None or d < best['air_m']:
+                best = {'st': st, 's': None, 'm': None, 'air_m': d, 'path': None}
+    return best
+
+
+def recommend(sources, graph, lat, lon, stations=(), litres=None, now=None):
+    """Shortlist: water-source discovery runs independently of road snapping; verified ranked by 4-tier priority."""
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return {'error': 'Invalid coordinates.'}
+    (records, scope), cands = sources.nearby(lat, lon), []
+    srch, gap, error, road_warning = None, None, None, None
+    if graph is None:
+        road_warning = 'Road graph unavailable: road travel distance and ETA cannot be calculated.'
+    else:
+        (node, gap), (south, west, north, east) = graph.snap(lat, lon), graph.bounds
+        if not (south - 0.02 <= lat <= north + 0.02 and west - 0.02 <= lon <= east + 0.02) or gap > 5000:
+            error = 'Outside local routing coverage'
+            road_warning = 'Incident is outside local road routing coverage; road travel distance and ETA cannot be calculated.'
+        elif gap > SNAP_M:
+            road_warning = f'Incident is {gap:,.0f} m from the nearest mapped road; road travel distance and ETA cannot be calculated.'
+        else:
+            srch = graph.search(node)
+    for rec in records:
+        c = {'rec': rec, 'id': rec['source_id'], **assess(rec, now),
+             'air_m': metres(lat, lon, rec['latitude'], rec['longitude'])}
+        if srch is not None:
+            leg, why = graph.trip(srch, *c['point'])
+            if leg:
+                c.update(leg, rt_s=leg['out_s'] + leg['ret_s'])
+                if leg.get('road_access') in ('NARROW', 'RESTRICTED'):
+                    why_road = 'Narrow road on route' if leg['road_access'] == 'NARROW' else 'Restricted road on route'
+                    c['reasons'], c['status'] = c['reasons'] + [why_road], 'unavailable'
+            else:
+                c['road_note'] = why
+                c['unknown'] = c['unknown'] + [why]
+        c['short'] = bool(litres and c['litres'] is not None and c['litres'] < litres)
+        c['total_s'] = c['rt_s'] + 60 * litres / c['rate'] if litres and c['rate'] and 'rt_s' in c else None
+        cands.append(c)
+    ver = [c for c in cands if c['status'] == 'verified']
+    by_total = bool(litres and ver and all(c['total_s'] is not None for c in ver))
+    tier = lambda c: (0 if c.get('road_access') == 'TENDER_ACCESSIBLE' else 1,)
+    ver.sort(key=lambda c: (c['short'], *tier(c), c['out_m'] if 'out_m' in c else c['air_m']))
+    prov = sorted((c for c in cands if c['status'] in ('check', 'mapped')), key=lambda c: c.get('rt_s', 1e9 + c['air_m']))
+    excl = sorted((c for c in cands if c['status'] == 'unavailable'), key=lambda c: c.get('rt_s', 1e9 + c['air_m']))
+    primary = ver[0] if ver else None
+    nearest_full = next((c for c in ver if c.get('water_status') == 'FULL'), None)
+    nearest_low = next((c for c in ver if c.get('water_status') == 'LOW'), None)
+    rejected_closer = [c for c in excl if primary and (
+        ('rt_s' in primary and c.get('rt_s', 1e12) < primary['rt_s']) or c['air_m'] < primary['air_m'])]
+    out = {'primary': primary, 'backup': next((c for c in ver[1:] if distinct(c, primary)), None),
+           'nearest_full': nearest_full, 'nearest_low': nearest_low, 'verified': ver,
+           'provisional': prov, 'excluded': excl, 'rejected_closer': rejected_closer, 'scope': scope,
+           'snap_m': gap, 'by_total': by_total, 'station': nearest_station(graph, srch, stations, lat, lon),
+           'toy': graph.toy if graph else False, 'road_warning': road_warning}
+    if error:
+        out['error'] = error
+    return out
+
+
+def refill(c, litres=None, est_rate=None):
+    """Minutes: outbound + refill (Q/R) + return. Unknown parts stay None and are never counted as zero."""
+    rate, estimated = (c['rate'], False) if c.get('rate') else (to_float(est_rate), True)
+    rate = rate if rate and rate > 0 else None
+    fill, out, ret = litres / rate if litres and rate else None, c['out_s'] / 60, c['ret_s'] / 60
+    return {'out': out, 'ret': ret, 'fill': fill, 'total': None if fill is None else out + fill + ret, 'rate': rate,
+            'estimated': estimated and rate is not None, 'short': bool(litres and c.get('litres') is not None and c['litres'] < litres)}
