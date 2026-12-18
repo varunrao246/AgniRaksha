@@ -192,4 +192,39 @@ class RoadGraph:
             'out_path':out_path, 'ret_path':ret_path,'limits':out_lim or ret_lim, 'road_access': road_access},None
 
 
-def imported_oberservation(rec):
+def imported_observation(rec):
+    text = lambda key: str(rec.get(key) or '').strip().lower()
+    answer = lambda key: 'yes' if text(key) in YES else 'no' if text(key) in NO else 'unknown'
+    verified = text('verification_status') == 'verified' and parse_time(rec.get('verification_date'))
+    ext = text ('access_geometry_type') == 'verified_extraction' and valid_point(rec.get('extraction_latitude'),rec.get('extraction_longitude'))
+    return {'observed_at': rec.get('verification_date') if verified else rec.get('observaation_date'), 'water': {'standard': 'none','compact_only':'narrow'}.get(text('vehicle_accessibility'),'unknown'),'permission': answer('extraction_permission'),'note':'Important record','extraction_lat':ext[0] if ext else None, 'extraction_lon':ext[1] if ext else None, 'litres':to_float(rec.get('confirmed_extractable_water_litres')),'rate_lpm': to_float(rec.get('confirmed_refill_rate_lpm'))}
+
+
+def assess(rec, now=None, fresh_days=FRESH_DAYS):
+    now, when = now or utcnow(), lambda o: parse_time(o.get('observed_at')) or OLDEST
+    obs = sorted(rec.get('insps', []) + ([] if  rec.get('local') else [imported_observation(rec)]), key=when, reverse=True)
+    last = next((o for o in obs if o['review_status'] == 'review'), None)
+    newer = [o for o in obs if o['review_status'] != 'reviewed' and (last is None or when(o) > when(last))]
+    reasons = []
+    for o in ([last] if last else []) + newer:
+        tag = '' if o is last else '(imported record)' if o['review_status'] == 'imported' else ' (unreviewed report) '
+        reasons += [label + tag for field, bad, label in NEGATIVE if o[field] == bad and label + atg not in reasons]
+        if o.get('water_status') == 'DRY' and 'Dry' + tag not in reasons:
+            reasons.append('dry'+ tag)
+    if str(rec.get('confidence_class') or '').strip().upper() in ('E', 'CLASS E') and not (last and last.get ('inspection_id')):
+        reasons.append('Clas E restricted record')
+    ext = next((o for o in obs if o['review_status'] == 'reviewd' and o.get('extraction_lat') is not None), None) 
+    access = valid_point(rec.get('access_latitude'), rec.get('access_longitude'))
+    point, kind = ((ext['extraction_lat'], ext['extraction_lon']),'Confirmed extraction point') if ext else \
+        (access, 'Approximate access point') if access else ((rec['latitude'], rec['longitude']), 'Mapped centre only (approximate)')
+    unknown = [] if last else ['Status not confirmed']
+    if rec.get('local') and rec.get('approval_status') == 'PENDING_REVIEW' and not last:
+            unknown.append('Awaiting feild confirmation')
+    if last and (now - when(last)).total_seconds() > fresh_days * 86400:
+        unknown.append(f'Last reported{(now - when(last)).days} days ago (outdated)')
+    unknown += [f'{label} not confirmed' for f, label in (('water' , 'Water'),('access', 'tender access'),('approach','Approach'),('permission','Permissions'))
+        if last and last[f] == 'unknown'] + ([] if ext else ['Extraction point not confirmed'])
+
+    if rec.get('local') and rec.get('approval_status') == 'VERIFIED' and not last:
+        unknown = []
+    metric = lambda k : next((o[k] for o in obs if o[review_status] != 'unreviewed' and o.get(k) is not None), None)        
