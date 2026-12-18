@@ -234,12 +234,12 @@ def index():
 
     async def on_click(e):
         lat,lon = (e.args.get('lating') or {}).get('lat'),(e.args.get('lating') or {}).get('lng')
-        if lat is None oor lon is None: return
+        if lat is None or lon is None: return
         found=hit(lat,lon,e.args,get('zoom',m.zoom))
         if found and found[0] == 'water': await select_source(found[1])
         elif found and found[0] == 'stations': show_station(found[1])
         elif not found and tabs.value =='incident': await place_incident(lat,lon)
-        async def place_incident(lat, lon):
+    async def place_incident(lat, lon):
         s.incident, s.selected, s.result = (lat, lon), None, None
         s.inc_lat, s.inc_lon = round(lat, 6), round(lon, 6)
         clear('incident')
