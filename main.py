@@ -138,60 +138,85 @@ def index():
             [m.remove_layer(1) for l in s.layers.pop(k, [])]
             s.hits.pop(k, None)
 
-def draw(kind,shape,where,style,key=None):
-    base = {'interactive': False} if shape == ' circleMarker' else {'bubblingMouseEvents': False}
-    s.layers.setdefault(kind, []).append((*where, key))
+    def draw(kind,shape,where,style,key=None):
+        base = {'interactive': False} if shape == ' circleMarker' else {'bubblingMouseEvents': False}
+        s.layers.setdefault(kind, []).append((*where, key))
 
 
-def set_basemap(mode):
-    s.basemap = mode
-    if s.base:
-        m.remove_layer(s.base)
-    t, s.base = RES.tiles, None
-    if mode == 'omline':
-        s.base = m.tile_layer(url_template=OSM_URL, options={'maxZoom': 19, 'attribution': OSM_ATTR})
-    elif t:
-        s.base=m.tile_layer(url_template='/tiles/{z}/{x}/{y}.png', options={'minzoom': t.minzoom, 'maxNativeZoom' : t.maxzoom, 'maxZoom':18, 'attribution' : t.attribution, **({'bounds': t.bounds} if t.bounds else [])})
-        note='OpenStreetMap (best effort), Switch to Offline if tiles fail.' if mode == 'omline' else '' if t else 'No offline basemap: belagavi_offline_map/.mbtiles missing'
-        basemap_note.set_text(note)
-        basemap_note.set_visibility(bool(note))
+    def set_basemap(mode):
+        s.basemap = mode
+        if s.base:
+            m.remove_layer(s.base)
+        t, s.base = RES.tiles, None
+        if mode == 'omline':
+            s.base = m.tile_layer(url_template=OSM_URL, options={'maxZoom': 19, 'attribution': OSM_ATTR})
+        elif t:
+            s.base=m.tile_layer(url_template='/tiles/{z}/{x}/{y}.png', options={'minzoom': t.minzoom, 'maxNativeZoom' : t.maxzoom, 'maxZoom':18, 'attribution' : t.attribution, **({'bounds': t.bounds} if t.bounds else [])})
+            note='OpenStreetMap (best effort), Switch to Offline if tiles fail.' if mode == 'omline' else '' if t else 'No offline basemap: belagavi_offline_map/.mbtiles missing'
+            basemap_note.set_text(note)
+            basemap_note.set_visibility(bool(note))
 
-def draw_water(items=None):
-    if items is not None:
-        clear('water')
-        s.water = items[:MAX_MARKERS] if s.map_layer in ('water','both') else{}
-        for rec, status in s.water:
-            draw('water','circleMaker',[rec['latitude'], rec['longitude']], STYLE['selection'])
+    def draw_water(items=None):
+        if items is not None:
+            clear('water')
+            s.water = items[:MAX_MARKERS] if s.map_layer in ('water','both') else{}
+            for rec, status in s.water:
+                draw('water','circleMaker',[rec['latitude'], rec['longitude']], STYLE['selection'])
+            map_key.refresh()
+
+    async def draw_route(c=None):
+        clear('route')
+        inc, legs , fit_pts = list(s.incident or ()), [], ([list(s.incident)] if s.incident else [])
+        st = (s.result or {}).get('station')
+        if st and st.get('st') and st['st'].get('point'):
+            fit_pts.append(list(st['st']['point']))
+        if inc and st and st.get('path'):
+            st_p=await run.io_bound(routing.shape_path, st['path'])
+            legs.append((st_p, 'station_route'))
+        if inc and c and s.refill_needed:
+            fit_pts.append(list(c['point']))
+            if c.get('out_path'):
+                out_p, ret_p=await run.io_bound(routing.shape_trip, c)
+                legs += [([inc, out_p[0]], 'gap'), ([out_p[-1], list(c['point'])], 'gap'), (out_p, 'road'),(ret_p, 'return')]
+        for path, style in legs:
+            draw('route','polyline',path,STYLE[style])
+        s.route=bool(legs)
+        if len(fit_pts) >=2:
+            m.run_map_method ('fitBounds',[fit_pts, {'padding':[40,40],'maxZoom': 14}])
+        map_key.refresh()
+    def draw_stations(highlight_id=None):
+        clear('stations')
+        if s.map_layer in ('stations','both') or highlight_id:
+            for st in (x for x in RES.stations if station_is_operational(x)):
+                is_hl = bool(highlight_id and st['id'] == highlight_id)
+                if not is_hl and s.map_layer not in ('stations', 'both'):
+                    continue
+                if is_hl:
+                    draw('stations', 'circleMarker', list(st['point']), Style['station_hl'])
+                s.layers.setdefault('stations', []).append(
+                    m.marker(latlng=st['point'], options={'interactive': False, 'keyboard':False,
+                    'alt': 'Nearest fire station' if is_hl else 'Official fire station'})) 
+                s.hits.setdefault('stations',[]).append((*st['point'], st['id']))
         map_key.refresh()
 
-async def draw_route(c=None):
-    clear('route')
-    inc, legs , fit_pts = list(s.incident or ()), [], ([list(s.incident)] if s.incident else [])
-    st = (s.result or {}).get('station')
-    if st and st.get('st') and st['st'].get('point'):
-        fit_pts.append(list(st['st']['point']))
-    if inc and st and st.get('path'):
-        st_p=await run.io_bound(routing.shape_path, st['path'])
-        legs.append((st_p, 'station_route'))
-    if inc and c and s.refill_needed:
-        fit_pts.append(list(c['point']))
-    if c.get('out_path'):
-        out_p, ret_p=await run.io_bound(routing.shape_trip, c)
-        legs += [([inc, out_p[0]], 'gap'), ([out_p[-1], list(c['point'])], 'gap'), (out_p, 'road'),(ret_p, 'return')]
-    for path, style in legs:
-        draw('route','polyline',path,STYLE[style])
-    s.route=bool(legs)
-    if len(fit_pts) >=2:
-        m.run_map_method ('fitBounds',[fit_pts, {'padding':[40,40],'maxZoom': 14}])
-    map_key.refresh()
-        
+    def hit(lat, lon, zoom):
+        def pixel(la, lo):
+            sc = 256 * 2 ** zoom
+            return (lo+180)/360*sc, (1 -math.asinh(math.tan(math.radians(la)))/math.pi)/2*sc
+        x,y = pixel(lat,lon)
+        best, gap = None, 14.0
+        for kind in ('incident', 'water', 'stations'):
+            for hlat, hlon, key in s.hits.get(kind, []):
+                hx,hy = pixel(hlat, hlon)
+                if (d := math.hypot(hx - x,hy - (20 if kind == 'stations' else 0) -y))<gap:
+                    best, gap = (kind, key), d
+        return best
 
-    
-
-
-
-
-
-    
-
-    
+    @ui.refreshable
+    def map_key():
+        hl_st = bool((ss.result or {}).get('stations'))
+        items = ([('#dc2626', 'circle', 'Incident')] if s.incident else []) + ([('#1d4ed8', 'circle', 'Verified usable water source')] if s.water else[]) +\
+            ([('#ea580c', 'place', 'Nearest fire station')] if hl_st else []) + \
+            ([('#2a81cb', 'place', 'Official Fire Station')] if s.layers.get('stations') else []) + \
+            ([('#dc2626', 'horizontal_rule', 'Station routine'),('#1e293b', 'horizontal_rules', 'water path out'), ('37C3AED',
+            'more_horiz', 'Return path'), ('#64748b','more_horiz', 'Off-road gap')] if s.routr else[])   
